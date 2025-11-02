@@ -220,15 +220,12 @@ export const uploadFile = async (file: File, appId?: number): Promise<any> => {
     throw new Error("No authentication token");
   }
 
-  // Check file size (10MB limit)
-  const maxSize = 10 * 1024 * 1024; // 10MB
+  // Check file size client-side to avoid immediate rejections.
+  // Server supports up to 100MB (per-type limits applied server-side), so match that here.
+  const maxSize = 100 * 1024 * 1024; // 100MB
   if (file.size > maxSize) {
     throw new Error(
-      `File size exceeds 10MB limit. File size: ${(
-        file.size /
-        1024 /
-        1024
-      ).toFixed(2)}MB`
+      `File size exceeds 100MB limit. File size: ${(file.size / 1024 / 1024).toFixed(2)}MB`
     );
   }
 

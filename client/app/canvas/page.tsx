@@ -2304,6 +2304,19 @@ function CanvasPageContent() {
       setSelectedGroup(null); // Deselect group when selecting a single element
 
       // Handle preview mode vs edit mode
+      // If the element represents an uploaded file (has a src), open it in preview mode
+      if (isPreviewMode && element.properties?.src) {
+        try {
+          const src = element.properties.src;
+          // Open the file in a new tab/window so images, PDFs, videos open in the browser
+          window.open(src, "_blank", "noopener,noreferrer");
+        } catch (err) {
+          console.error("Preview open file error:", err);
+        }
+
+        return; // Don't select element in preview mode
+      }
+
       if (isPreviewMode && element.type === "BUTTON") {
         console.log(
           "🎯 Preview mode: Button clicked, executing workflow:",
@@ -3160,6 +3173,9 @@ function CanvasPageContent() {
         if (uploadedFiles && uploadedFiles.length > 0) {
           const uploadedFile = uploadedFiles[0];
 
+          // Debug logging removed in cleanup
+
+
           // If elementId is provided, update the existing element instead of creating a new one
           if (elementId) {
             // Determine the correct element type based on file type
@@ -3879,56 +3895,105 @@ function CanvasPageContent() {
               <span className="text-sm text-gray-500">Upload File</span>
             </div>
           );
-        case "addfile":
-        case "image":
         case "media":
-          if (element.properties?.src) {
-            return (
-              <div className="w-full h-full overflow-hidden">
-                <img
-                  src={element.properties.src}
-                  alt={element.properties?.alt || "Media content"}
-                  className="w-full h-full"
-                  style={{
-                    objectFit: element.properties?.objectFit || "contain",
-                    objectPosition: "center",
-                  }}
-                />
-              </div>
-            );
+        case "addfile":
+        case "image": {
+          const src = element.properties?.src;
+          const mime = (element.properties?.mimeType || "").toLowerCase();
+
+          if (src) {
+            // Prefer mime-based rendering for generic "media" elements
+            if (mime.startsWith("image/") || element.type === "image") {
+              return (
+                <div className="w-full h-full overflow-hidden rounded-md">
+                  <img
+                    src={src}
+                    alt={element.properties?.alt || "Media content"}
+                    className="w-full h-full object-cover"
+                    style={{
+                      objectFit: element.properties?.objectFit || "contain",
+                      objectPosition: "center",
+                      pointerEvents: "none",
+                    }}
+                  />
+                </div>
+              );
+            } else if (mime.startsWith("video/")) {
+              return (
+                <div className="w-full h-full overflow-hidden rounded-md">
+                  <video
+                    src={src}
+                    controls
+                    className="w-full h-full object-cover"
+                    style={{ objectFit: element.properties?.objectFit || "contain" }}
+                  >
+                    Your browser does not support the video tag.
+                  </video>
+                </div>
+              );
+            } else if (mime.startsWith("audio/")) {
+              return (
+                <div className="w-full h-full flex items-center justify-center p-2">
+                  <audio src={src} controls className="w-full">
+                    Your browser does not support the audio element.
+                  </audio>
+                </div>
+              );
+            } else {
+              // Generic file card for unknown types (PDF, docs, etc.)
+              return (
+                <div className="w-full h-full flex flex-col items-center justify-center p-2 bg-gray-50 border border-gray-300 rounded-md">
+                  <svg
+                    className="w-10 h-10 text-gray-400 mb-2"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M7 16h10M7 12h10M7 8h4"
+                    />
+                  </svg>
+                  <span className="text-xs text-gray-600 text-center truncate w-full px-2">
+                    {element.properties.fileName || "File"}
+                  </span>
+                  {element.properties.fileSize && (
+                    <span className="text-xs text-gray-400 mt-1">
+                      {(element.properties.fileSize / 1024 / 1024).toFixed(2)}MB
+                    </span>
+                  )}
+                </div>
+              );
+            }
           }
+
           // Otherwise show upload UI
           return (
             <div className="relative flex flex-col items-center justify-center w-full h-full border-2 border-dashed border-gray-300 rounded-md bg-gray-50 hover:bg-gray-100 transition-colors">
               <input
                 type="file"
-                accept="image/*,video/*,audio/*"
+                accept="image/*,video/*,audio/*,application/pdf,application/*"
                 className="absolute inset-0 opacity-0 cursor-pointer"
                 onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (file) {
-                    // Check file size before upload
-                    const maxSize = 10 * 1024 * 1024; // 10MB
+                    // Check file size before upload (generous default)
+                    const maxSize = 200 * 1024 * 1024; // 200MB
                     if (file.size > maxSize) {
                       toast({
                         title: "File too large",
-                        description: `File size exceeds 10MB limit. File size: ${(
-                          file.size /
-                          1024 /
-                          1024
-                        ).toFixed(2)}MB`,
+                        description: `File size exceeds ${Math.round(
+                          maxSize / 1024 / 1024
+                        )}MB limit. File size: ${(file.size / 1024 / 1024).toFixed(2)}MB`,
                         variant: "destructive",
                       });
                       return;
                     }
 
                     // Update the existing element with the uploaded file
-                    await handleFileUpload(
-                      file,
-                      element.x,
-                      element.y,
-                      element.id
-                    );
+                    await handleFileUpload(file, element.x, element.y, element.id);
                   }
                 }}
               />
@@ -3955,6 +4020,7 @@ function CanvasPageContent() {
               )}
             </div>
           );
+        }
         case "rectangle":
           return <div style={style} className="w-full h-full" />;
         case "circle":

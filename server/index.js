@@ -57,7 +57,13 @@ for (const envVar of requiredEnvVars) {
 }
 
 // Security middleware
-app.use(helmet());
+// Configure helmet to allow cross-origin resource loading for media served
+// from /api/media when the frontend is hosted on a different origin.
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+  })
+);
 app.use(
   cors({
     origin: process.env.FRONTEND_URL || "http://localhost:3000",

@@ -53,6 +53,9 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
   // Runtime state for form values
   const [values, setValues] = useState<Record<string, any>>({});
 
+  // Track elements that received uploads during this runtime (run/app preview)
+  const runtimeUploadedRef = React.useRef<Set<string>>(new Set());
+
   // Handler for form value changes
   const handleValueChange = (id: string, value: any) => {
     setValues((prev) => ({ ...prev, [id]: value }));
@@ -139,6 +142,45 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
       }
     };
 
+    // Helper to download a file (works for data: URLs and http(s) URLs)
+    const handleDownloadClick = async (
+      e: React.MouseEvent,
+      src?: string,
+      fileName?: string
+    ) => {
+      e.stopPropagation();
+      if (!src) return;
+
+      try {
+        // If it's a data URL, we can use it directly
+        if (src.startsWith("data:")) {
+          const a = document.createElement("a");
+          a.href = src;
+          a.download = fileName || "download";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          return;
+        }
+
+        // Otherwise fetch the resource as a blob and download
+        const resp = await fetch(src, { credentials: "same-origin" });
+        if (!resp.ok) throw new Error(`Failed to fetch file: ${resp.status}`);
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileName || (element.properties?.fileName as string) || "download";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        // Revoke after a short delay to ensure download started
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        console.error("[DOWNLOAD] Error while downloading file:", err);
+      }
+    };
+
     const handleDoubleClick = (e: React.MouseEvent) => {
       e.stopPropagation();
 
@@ -207,6 +249,16 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
               fileObj.data = base64Results[index];
             });
 
+            // Mark this element as having received a runtime upload in this session
+            try {
+              runtimeUploadedRef.current.add(element.id);
+              // mark element properties so parent can detect runtime uploads
+              if (!element.properties) element.properties = {} as any;
+              element.properties._uploadedInRun = true;
+            } catch (err) {
+              // ignore
+            }
+
             // Trigger drop event with file data
             onEvent?.(element.id, "drop", {
               files: fileData,
@@ -216,6 +268,7 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
               },
               element,
               event: e,
+              uploadedInRun: true,
             });
           });
         }
@@ -765,17 +818,67 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
               cursor: mode === "preview" ? "pointer" : "default",
               padding: "10px",
               textAlign: "center",
+              position: "relative",
             }}
             onClick={
               mode === "preview"
                 ? () => {
-                    // In preview mode, trigger file input
+                    // If a file is already uploaded (src present), trigger a click event
+                    // so the runtime can open/view the file (handled by parent via onEvent).
+                    if (element.properties?.src) {
+                      // Allow viewing only for files uploaded during this run session
+                      const uploadedInRun =
+                        runtimeUploadedRef.current.has(element.id) ||
+                        element.properties?._uploadedInRun === true;
+
+                      if (uploadedInRun) {
+                        onEvent?.(element.id, "click", { element });
+                        return;
+                      }
+
+                      // If not uploaded in this run session, do nothing (no view)
+                      return;
+                    }
+
+                    // No uploaded file yet: open file picker and emit a drop-like event
+                    // with base64 data so workflows in run mode can handle uploads.
                     const input = document.createElement("input");
                     input.type = "file";
                     input.onchange = (e: any) => {
                       const file = e.target?.files?.[0];
                       if (file) {
-                        handleValueChange(element.id, file.name);
+                        // Read as data URL and send via onEvent as a drop payload
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          const fileData = {
+                            name: file.name,
+                            size: file.size,
+                            type: file.type,
+                            lastModified: file.lastModified,
+                            data: reader.result as string,
+                          };
+
+                          // Mark this element as runtime-uploaded in this session
+                          try {
+                            runtimeUploadedRef.current.add(element.id);
+                            if (!element.properties) element.properties = {} as any;
+                            element.properties._uploadedInRun = true;
+                          } catch (err) {
+                            // ignore
+                          }
+
+                          // Update local display value
+                          handleValueChange(element.id, file.name);
+
+                          // Emit drop event so run workflows can upload/process the file
+                          onEvent?.(element.id, "drop", {
+                            files: [fileData],
+                            position: { x: 0, y: 0 },
+                            element,
+                            uploadedInRun: true,
+                          });
+                        };
+                        reader.readAsDataURL(file);
                       }
                     };
                     input.click();
@@ -800,6 +903,45 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
                 File selected
               </span>
             )}
+
+            {/* Download button for uploaded files (documents) */}
+            {mode === "preview" && element.properties?.src &&
+              (() => {
+                const mime = element.properties?.mimeType as string | undefined;
+                const isDoc = !!mime && (
+                  mime.includes("pdf") ||
+                  mime.includes("presentation") ||
+                  mime.includes("powerpoint") ||
+                  mime.includes("excel") ||
+                  mime.includes("spreadsheet") ||
+                  mime.includes("officedocument")
+                );
+                if (!isDoc) return null;
+
+                return (
+                  <button
+                    onClick={(e) => handleDownloadClick(e, element.properties?.src, element.properties?.fileName)}
+                    aria-label="Download file"
+                    title="Download"
+                    style={{
+                      position: "absolute",
+                      right: 6,
+                      bottom: 6,
+                      background: "transparent",
+                      border: "none",
+                      padding: 6,
+                      cursor: "pointer",
+                      color: "#6b7280",
+                    }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="7 10 12 15 17 10" />
+                      <line x1="12" y1="15" x2="12" y2="3" />
+                    </svg>
+                  </button>
+                );
+              })()}
           </div>
         );
 
@@ -929,6 +1071,7 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
               overflow: "hidden",
               flexDirection: "column",
               padding: "10px",
+              position: "relative",
             }}
             onClick={handleClick}
             onDoubleClick={handleDoubleClick}
@@ -980,6 +1123,43 @@ export const CanvasRenderer: React.FC<CanvasRendererProps> = ({
                 >
                   {element.properties.fileName || "File"}
                 </span>
+                {/* Download button for document-like media files */}
+                {(() => {
+                    const mime = element.properties?.mimeType as string | undefined;
+                    const isDoc = !!mime && (
+                      mime.includes("pdf") ||
+                      mime.includes("presentation") ||
+                      mime.includes("powerpoint") ||
+                      mime.includes("excel") ||
+                      mime.includes("spreadsheet") ||
+                      mime.includes("officedocument")
+                    );
+                    if (!isDoc) return null;
+
+                    return (
+                      <button
+                        onClick={(e) => handleDownloadClick(e, element.properties?.src, element.properties?.fileName)}
+                        aria-label="Download file"
+                        title="Download"
+                        style={{
+                          position: "absolute",
+                          right: 6,
+                          bottom: 6,
+                          background: "transparent",
+                          border: "none",
+                          padding: 6,
+                          cursor: "pointer",
+                          color: "#6b7280",
+                        }}
+                      >
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                          <polyline points="7 10 12 15 17 10" />
+                          <line x1="12" y1="15" x2="12" y2="3" />
+                        </svg>
+                      </button>
+                    );
+                  })()}
               </>
             ) : (
               <span style={{ color: "#6b7280", fontSize: "14px" }}>

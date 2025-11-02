@@ -178,10 +178,31 @@ router.post(
       for (const file of files) {
         try {
           file.processStart = Date.now(); // Track processing start time
-          const fileUrl = `/api/media/files/${file.filename}`;
-          
+          // Determine a public origin to return absolute URLs that are reachable by the browser.
+          // Priority:
+          // 1. process.env.PUBLIC_MEDIA_BASE_URL (explicit override, e.g. "http://localhost:5000")
+          // 2. x-forwarded-host / x-forwarded-proto (when behind a proxy)
+          // 3. req.protocol + req.get('host') (fallback)
+          const forwardedHost = req.get("x-forwarded-host") || req.get("host");
+          const forwardedProto = req.get("x-forwarded-proto") || req.protocol;
+          let origin = process.env.PUBLIC_MEDIA_BASE_URL || `${forwardedProto}://${forwardedHost}`;
+
+          // If we detect the origin looks like an internal Docker hostname (commonly 'backend'),
+          // and the user hasn't provided PUBLIC_MEDIA_BASE_URL, log a helpful warning because
+          // that hostname will not be reachable from the browser.
+          if (!process.env.PUBLIC_MEDIA_BASE_URL && origin.includes("backend")) {
+            console.warn(
+              "media.js: returning origin that may be internal to Docker (",
+              origin,
+              ") — set PUBLIC_MEDIA_BASE_URL in your environment (e.g. http://localhost:5000) to ensure URLs are browser-reachable"
+            );
+          }
+
+          const fileUrl = `${origin}/api/media/files/${file.filename}`;
+
           // Generate appropriate thumbnail based on file type
-          const thumbnailUrl = await generateThumbnail(file.path, file.filename, file.mimetype);
+          const thumbnailUrlRel = await generateThumbnail(file.path, file.filename, file.mimetype);
+          const thumbnailUrl = thumbnailUrlRel ? `${origin}${thumbnailUrlRel}` : null;
           
           // Prepare metadata based on file type
           const metadata = {

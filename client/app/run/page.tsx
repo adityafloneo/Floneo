@@ -1097,6 +1097,39 @@ function RunAppContent() {
     );
     console.log("[EVENT] Looking for key:", `${elementId}:${eventType}`);
 
+    // Quick handling: if this is a click on an element that has an uploaded file src,
+    // open the file in a new tab/window so users can view their uploaded files in runtime/preview.
+    try {
+      if (eventType === "click") {
+        // Find the element in pages
+        const el = pages
+          .flatMap((p) => p.elements || [])
+          .find((e: any) => e.id === elementId);
+
+        if (el && el.properties?.src) {
+          try {
+            // Only open files that were uploaded during this run session or explicitly flagged
+            const uploadedInRun =
+              el.properties?._uploadedInRun === true || data?.uploadedInRun === true;
+
+            if (uploadedInRun) {
+              const src = el.properties.src;
+              // Open in new tab to let browser handle rendering (images, PDFs, video, audio)
+              window.open(src, "_blank", "noopener,noreferrer");
+              console.log("[EVENT] Opened uploaded file in new tab:", src);
+              return; // handled
+            }
+            // Not uploaded in this run session: skip quick view
+          } catch (openErr) {
+            console.error("[EVENT] Failed to open uploaded file:", openErr);
+            // continue to workflow handling as fallback
+          }
+        }
+      }
+    } catch (err) {
+      console.error("[EVENT] Error while attempting to open uploaded file:", err);
+    }
+
     // Check workflow index for this element:event combination
     if (
       eventType === "click" ||

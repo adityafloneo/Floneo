@@ -34,6 +34,9 @@ services:
       JWT_REFRESH_SECRET: floneo-docker-refresh-secret-key
       NODE_ENV: production
       PORT: 5000
+      # Public base URL used to build absolute media file URLs returned to the browser.
+      # Set this to the address your browser can reach (avoid internal Docker hostnames).
+      PUBLIC_MEDIA_BASE_URL: http://localhost:5000
     ports:
       - "5000:5000"
     depends_on:
